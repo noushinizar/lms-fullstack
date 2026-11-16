@@ -29,7 +29,7 @@ const userSchema = new mongoose.Schema(
 
     role: {
       type: String,
-      enum: ["student", "admin", "mentor"],
+      enum: ["student", "admin", "mentor", "admission_counselor"],
       default: "student",
     },
 
@@ -62,6 +62,17 @@ const userSchema = new mongoose.Schema(
       type: Date,
     },
 
+    // ================================
+    // ACCOUNT ACTIVATION
+    // ================================
+
+    accountActivationToken: {
+      type: String,
+    },
+
+    accountActivationTokenExpire: {
+      type: Date,
+    },
     // ================================
     // PROFILE
     // ================================

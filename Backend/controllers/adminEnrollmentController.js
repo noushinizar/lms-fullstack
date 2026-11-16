@@ -1,5 +1,47 @@
 import Enrollment from "../models/Enrollment.js";
 import Payment from "../models/Payment.js";
+import Lead from "../models/Lead.js";
+import LeadActivity from "../models/LeadActivity.js";
+import User from "../models/User.js";
+import mongoose from "mongoose";
+const logEnrollmentActivity = async ({
+  enrollment,
+  performedBy,
+  action,
+  description,
+}) => {
+  try {
+    const studentId = enrollment.studentId;
+    const courseId = enrollment.courseId;
+
+    if (!studentId || !courseId) return;
+
+    const student = await User.findById(studentId).select("email");
+
+    if (!student?.email) return;
+
+    const lead = await Lead.findOne({
+      email: student.email.trim().toLowerCase(),
+      interestedCourse: courseId,
+      status: "converted",
+    });
+
+    if (!lead) return;
+
+    await LeadActivity.create({
+      lead: lead._id,
+      performedBy,
+      action,
+      description,
+    });
+  } catch (error) {
+    // Enrollment has already been updated.
+    // Do not report the enrollment action as failed just because
+    // timeline logging encountered an error.
+    console.error("Enrollment activity logging error:", error);
+  }
+};
+
 // ===============================================
 // Get All Enrollment Requests
 // ===============================================
@@ -25,7 +67,7 @@ export const getEnrollmentRequests = async (req, res) => {
           enrollment,
           payment,
         };
-      })
+      }),
     );
 
     res.status(200).json({
@@ -47,8 +89,13 @@ export const getEnrollmentRequests = async (req, res) => {
 // ===============================================
 export const approveEnrollment = async (req, res) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid enrollment ID.",
+      });
+    }
     const enrollment = await Enrollment.findById(req.params.id);
-
     if (!enrollment) {
       return res.status(404).json({
         success: false,
@@ -74,12 +121,22 @@ export const approveEnrollment = async (req, res) => {
     enrollment.approvedAt = new Date();
     enrollment.approvedBy = req.user._id;
 
-    // Clear revoke information
+    // Clear previous rejection information
+    enrollment.rejectedAt = undefined;
+    enrollment.rejectedBy = undefined;
+
+    // Clear previous revoke information
     enrollment.revokedAt = undefined;
     enrollment.revokedBy = undefined;
 
     await enrollment.save();
 
+    await logEnrollmentActivity({
+      enrollment,
+      performedBy: req.user._id,
+      action: "enrollment_approved",
+      description: "Student enrollment was approved.",
+    });
     res.status(200).json({
       success: true,
       message: "Enrollment approved successfully.",
@@ -98,8 +155,14 @@ export const approveEnrollment = async (req, res) => {
 // ===============================================
 export const rejectEnrollment = async (req, res) => {
   try {
-    const enrollment = await Enrollment.findById(req.params.id);
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid enrollment ID.",
+      });
+    }
 
+    const enrollment = await Enrollment.findById(req.params.id);
     if (!enrollment) {
       return res.status(404).json({
         success: false,
@@ -130,10 +193,21 @@ export const rejectEnrollment = async (req, res) => {
     }
 
     enrollment.status = "rejected";
-    enrollment.approvedBy = req.user._id;
-    enrollment.approvedAt = new Date();
+    enrollment.rejectedBy = req.user._id;
+    enrollment.rejectedAt = new Date();
+
+    // Clear approval information
+    enrollment.approvedBy = undefined;
+    enrollment.approvedAt = undefined;
 
     await enrollment.save();
+
+    await logEnrollmentActivity({
+      enrollment,
+      performedBy: req.user._id,
+      action: "enrollment_rejected",
+      description: "Student enrollment was rejected.",
+    });
 
     res.status(200).json({
       success: true,
@@ -155,8 +229,14 @@ export const rejectEnrollment = async (req, res) => {
 // ===============================================
 export const revokeEnrollment = async (req, res) => {
   try {
-    const enrollment = await Enrollment.findById(req.params.id);
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid enrollment ID.",
+      });
+    }
 
+    const enrollment = await Enrollment.findById(req.params.id);
     if (!enrollment) {
       return res.status(404).json({
         success: false,
@@ -167,8 +247,7 @@ export const revokeEnrollment = async (req, res) => {
     if (enrollment.status !== "approved") {
       return res.status(400).json({
         success: false,
-        message:
-          "Only approved enrollments can be removed from a course.",
+        message: "Only approved enrollments can be removed from a course.",
       });
     }
 
@@ -177,6 +256,13 @@ export const revokeEnrollment = async (req, res) => {
     enrollment.revokedBy = req.user._id;
 
     await enrollment.save();
+
+    await logEnrollmentActivity({
+      enrollment,
+      performedBy: req.user._id,
+      action: "enrollment_revoked",
+      description: "Student was removed from the course.",
+    });
 
     res.status(200).json({
       success: true,

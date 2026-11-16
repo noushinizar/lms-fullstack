@@ -1,6 +1,8 @@
 import express from "express";
 import dotenv from "dotenv";
 import cors from "cors";
+import cron from "node-cron";
+import { generateFollowUpReminders } from "./services/notificationService.js";
 import connectDB from "./config/db.js";
 import authRoutes from "./routes/authRoutes.js";
 import adminRoutes from "./routes/adminRoutes.js";
@@ -23,6 +25,8 @@ import profileRoutes from "./routes/profileRoutes.js";
 import mentorDashboardRoutes from "./routes/mentorDashboardRoutes.js";
 import liveClassRoutes from "./routes/liveClassRoutes.js";
 import paymentRoutes from "./routes/paymentRoutes.js";
+import leadRoutes from "./routes/leadRoutes.js";
+import notificationRoutes from "./routes/notificationRoutes.js";
 
 dotenv.config();
 
@@ -30,11 +34,24 @@ connectDB();
 
 const app = express();
 
+const allowedOrigins = [
+  "https://lms-fullstack-lac.vercel.app",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+];
+
 app.use(
   cors({
-    origin: process.env.CLIENT_URL,
+    origin: function (origin, callback) {
+      // Allow requests without an Origin header, such as server-to-server requests.
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+
+      return callback(new Error("Origin not allowed by CORS"));
+    },
     credentials: true,
-  })
+  }),
 );
 
 app.use(express.json());
@@ -86,15 +103,35 @@ app.use("/api/dashboard", dashboardRoutes);
 
 app.use("/api/users", userRoutes);
 
+app.use("/api/leads", leadRoutes);
+
+app.use("/api/notifications", notificationRoutes);
+
 app.use("/api/live-classes", liveClassRoutes);
 
 app.get("/", (req, res) => {
   res.send("LMS API Running...");
 });
 
+
 const PORT = process.env.PORT || 5000;
 
 app.listen(PORT, () => {
   console.log(`Server running on ${PORT}`);
-});
 
+  // Check follow-up reminders every 15 minutes.
+  cron.schedule("*/15 * * * *", async () => {
+    try {
+      const result = await generateFollowUpReminders();
+
+      console.log("Follow-up reminder check completed:", {
+        leadsChecked: result.leadsChecked,
+        remindersCreated: result.remindersCreated,
+      });
+    } catch (error) {
+      console.error("Scheduled follow-up reminder error:", error);
+    }
+  });
+
+  console.log("Follow-up reminder scheduler started.");
+});
