@@ -1,13 +1,10 @@
+
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import StudentLayout from "../../layouts/StudentLayout";
 import { getCourseById } from "../../services/courseService";
-
-import {
-  createPaymentOrder,
-  verifyPayment,
-} from "../../services/paymentService";
+import { requestEnrollment } from "../../services/enrollmentService";
 
 import { showSuccess, showError } from "../../utils/toast";
 
@@ -17,14 +14,12 @@ function CourseDetails() {
   const [course, setCourse] = useState(null);
   const [loading, setLoading] = useState(false);
 
-  // Get logged-in user
-  const user = JSON.parse(localStorage.getItem("user"));
+  // ================= FETCH COURSE =================
 
   useEffect(() => {
     const fetchCourse = async () => {
       try {
         const data = await getCourseById(id);
-
         setCourse(data);
       } catch (error) {
         console.error("Failed to fetch course:", error);
@@ -39,123 +34,31 @@ function CourseDetails() {
     fetchCourse();
   }, [id]);
 
-  // ================= PAYMENT =================
+  // ================= ENROLLMENT =================
 
-  const handlePayment = async () => {
+  const handleEnrollment = async () => {
     try {
       setLoading(true);
 
-      // Check Razorpay script
-      if (!window.Razorpay) {
-        showError("Razorpay checkout could not be loaded.");
-        setLoading(false);
-        return;
-      }
+      const response = await requestEnrollment(course._id);
 
-      // 1. Create Razorpay order
-      const orderData = await createPaymentOrder(course._id);
+      showSuccess(
+        response.message ||
+          "Enrollment request submitted successfully. Waiting for admin approval."
+      );
 
-      // 2. Razorpay checkout options
-      const options = {
-        key: orderData.razorpayKeyId,
+      const updatedCourse = await getCourseById(id);
+      setCourse(updatedCourse);
 
-        amount: orderData.order.amount,
-
-        currency: orderData.order.currency,
-
-        name: "Astrobyte Academy",
-
-        description: course.title,
-
-        order_id: orderData.order.id,
-
-        prefill: {
-          name: user?.name || "",
-          email: user?.email || "",
-        },
-
-        theme: {
-          color: "#1f2937",
-        },
-
-        handler: async function (response) {
-          try {
-            // 3. Verify payment on backend
-            const verificationData = await verifyPayment({
-              razorpay_order_id:
-                response.razorpay_order_id,
-
-              razorpay_payment_id:
-                response.razorpay_payment_id,
-
-              razorpay_signature:
-                response.razorpay_signature,
-            });
-
-            console.log(
-              "Payment verified:",
-              verificationData
-            );
-
-            setLoading(false);
-
-            showSuccess(
-              "Payment successful! Your enrollment is waiting for admin approval."
-            );
-
-            // Refresh course details
-            const updatedCourse = await getCourseById(id);
-
-            setCourse(updatedCourse);
-          } catch (error) {
-            console.error(
-              "Payment verification failed:",
-              error
-            );
-
-            setLoading(false);
-
-            showError(
-              error.response?.data?.message ||
-                "Payment verification failed"
-            );
-          }
-        },
-
-        modal: {
-          ondismiss: function () {
-            setLoading(false);
-          },
-        },
-      };
-
-      // 4. Open Razorpay checkout
-      const razorpay = new window.Razorpay(options);
-
-      razorpay.on("payment.failed", function (response) {
-        console.error(
-          "Payment failed:",
-          response.error
-        );
-
-        setLoading(false);
-
-        showError(
-          response.error?.description ||
-            "Payment failed"
-        );
-      });
-
-      razorpay.open();
     } catch (error) {
-      console.error("Payment error:", error);
-
-      setLoading(false);
+      console.error("Enrollment request failed:", error);
 
       showError(
         error.response?.data?.message ||
-          "Unable to start payment"
+          "Unable to submit enrollment request"
       );
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -174,6 +77,7 @@ function CourseDetails() {
   return (
     <StudentLayout>
       <div className="bg-white rounded-xl shadow p-6">
+
         <img
           src={
             course.thumbnail ||
@@ -200,87 +104,47 @@ function CourseDetails() {
           ₹{course.price}
         </p>
 
-        {/* ================= APPROVED ================= */}
+        
+{/* ================= ENROLLMENT BUTTON ================= */}
 
-        {course.enrollmentStatus === "approved" ? (
-          <Link
-            to="/student/my-courses"
-            className="
-              inline-block
-              bg-green-600
-              hover:bg-green-700
-              text-white
-              px-6
-              py-3
-              rounded-lg
-              font-medium
-              transition
-            "
-          >
-            Continue Learning
-          </Link>
-        ) : course.enrollmentStatus === "pending" ? (
-          /* ================= PENDING ================= */
+<button
+  onClick={
+    course.enrollmentStatus === "approved"
+      ? undefined
+      : course.enrollmentStatus === "pending"
+        ? undefined
+        : handleEnrollment
+  }
+  disabled={
+    loading ||
+    course.enrollmentStatus === "pending" ||
+    course.enrollmentStatus === "approved"
+  }
+  className={`
+    px-6 py-3 rounded-lg font-medium transition text-white
+    ${
+      course.enrollmentStatus === "approved"
+        ? "bg-green-600 cursor-not-allowed"
+        : course.enrollmentStatus === "pending"
+          ? "bg-yellow-500 cursor-not-allowed"
+          : loading
+            ? "bg-gray-400 cursor-not-allowed"
+            : "bg-blue-600 hover:bg-blue-700"
+    }
+  `}
+>
+  {loading
+    ? "Submitting..."
+    : course.enrollmentStatus === "approved"
+      ? "Already Enrolled"
+      : course.enrollmentStatus === "pending"
+        ? "Waiting for Approval"
+        : course.enrollmentStatus === "rejected"
+          ? "Request Enrollment Again"
+          : "Enroll Now"}
+</button>
 
-          <button
-            disabled
-            className="
-              bg-yellow-500
-              text-white
-              px-6
-              py-3
-              rounded-lg
-              cursor-not-allowed
-              font-medium
-            "
-          >
-            Waiting For Approval
-          </button>
-        ) : course.enrollmentStatus === "rejected" ? (
-          /* ================= REJECTED ================= */
 
-          <button
-            onClick={handlePayment}
-            disabled={loading}
-            className="
-              bg-blue-600
-              hover:bg-blue-700
-              disabled:bg-gray-400
-              text-white
-              px-6
-              py-3
-              rounded-lg
-              font-medium
-              transition
-            "
-          >
-            {loading
-              ? "Processing..."
-              : "Pay Again"}
-          </button>
-        ) : (
-          /* ================= NOT ENROLLED ================= */
-
-          <button
-            onClick={handlePayment}
-            disabled={loading}
-            className="
-              bg-blue-600
-              hover:bg-blue-700
-              disabled:bg-gray-400
-              text-white
-              px-6
-              py-3
-              rounded-lg
-              font-medium
-              transition
-            "
-          >
-            {loading
-              ? "Processing..."
-              : `Buy Course - ₹${course.price}`}
-          </button>
-        )}
       </div>
     </StudentLayout>
   );
