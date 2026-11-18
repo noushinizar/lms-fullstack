@@ -51,7 +51,7 @@ const CTA = () => {
               <FaPhoneAlt className=" text-lg" />
 
               <span>
-                +91 12345678
+                +91 82811 95520
               </span>
             </div>
 
@@ -61,7 +61,7 @@ const CTA = () => {
               <FaEnvelope className=" text-lg" />
 
               <span>
-                astrobyte@gmail.com
+                astrobyteacademy@gmail.com
               </span>
 
             </div>
