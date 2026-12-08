@@ -22,7 +22,14 @@ export const getMyLiveClasses = async () => {
 
   return response.data;
 };
+// Get approved students enrolled in a course
+export const getEnrolledStudentsForCourse = async (courseId) => {
+  const response = await api.get(
+    `/live-classes/course/${courseId}/students`
+  );
 
+  return response.data;
+};
 // Update live class
 export const updateLiveClass = async (
   liveClassId,

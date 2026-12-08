@@ -1,6 +1,72 @@
+
+import mongoose from "mongoose";
+
 import LiveClass from "../models/LiveClass.js";
 import Course from "../models/Course.js";
 import Enrollment from "../models/Enrollment.js";
+
+// =====================================================
+// VALIDATE SELECTED STUDENTS
+// Students must have approved enrollment in the course
+// =====================================================
+const validateSelectedStudents = async (studentIds, courseId) => {
+  if (!Array.isArray(studentIds)) {
+    return {
+      valid: false,
+      message: "Student selection must be an array.",
+    };
+  }
+
+  const uniqueStudentIds = [...new Set(studentIds.map(String))];
+
+  // Validate MongoDB ObjectIds
+  const invalidIds = uniqueStudentIds.filter(
+    (id) => !mongoose.Types.ObjectId.isValid(id)
+  );
+
+  if (invalidIds.length > 0) {
+    return {
+      valid: false,
+      message: "One or more student IDs are invalid.",
+    };
+  }
+
+  // Empty selection means all approved enrolled students
+  if (uniqueStudentIds.length === 0) {
+    return {
+      valid: true,
+      studentIds: [],
+    };
+  }
+
+  // Check approved enrollments for the selected course
+  const approvedEnrollments = await Enrollment.find({
+    courseId,
+    studentId: { $in: uniqueStudentIds },
+    status: "approved",
+  }).select("studentId");
+
+  const approvedStudentIds = approvedEnrollments.map(
+    (enrollment) => enrollment.studentId.toString()
+  );
+
+  const unapprovedStudents = uniqueStudentIds.filter(
+    (id) => !approvedStudentIds.includes(id)
+  );
+
+  if (unapprovedStudents.length > 0) {
+    return {
+      valid: false,
+      message:
+        "All selected students must have approved enrollment in this course.",
+    };
+  }
+
+  return {
+    valid: true,
+    studentIds: uniqueStudentIds,
+  };
+};
 
 
 // =====================================================
@@ -15,6 +81,7 @@ export const createLiveClass = async (req, res) => {
       description,
       meetingLink,
       scheduledAt,
+      studentIds = [],
     } = req.body;
 
     // Check required fields
@@ -22,6 +89,12 @@ export const createLiveClass = async (req, res) => {
       return res.status(400).json({
         message:
           "Course, title, meeting link and scheduled date are required.",
+      });
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(courseId)) {
+      return res.status(400).json({
+        message: "Invalid course ID.",
       });
     }
 
@@ -45,12 +118,25 @@ export const createLiveClass = async (req, res) => {
       });
     }
 
+    // Validate selected students
+    const studentValidation = await validateSelectedStudents(
+      studentIds,
+      courseId
+    );
+
+    if (!studentValidation.valid) {
+      return res.status(400).json({
+        message: studentValidation.message,
+      });
+    }
+
     const liveClass = await LiveClass.create({
       courseId,
       title,
       description,
       meetingLink,
       scheduledAt,
+      studentIds: studentValidation.studentIds,
       createdBy: req.user._id,
     });
 
@@ -60,6 +146,8 @@ export const createLiveClass = async (req, res) => {
     });
 
   } catch (error) {
+    console.error("Create Live Class Error:", error);
+
     res.status(500).json({
       message: error.message,
     });
@@ -76,6 +164,7 @@ export const getMyLiveClasses = async (req, res) => {
       createdBy: req.user._id,
     })
       .populate("courseId", "title")
+      .populate("studentIds", "name email")
       .sort({ scheduledAt: 1 });
 
     res.json(liveClasses);
@@ -109,6 +198,7 @@ export const getAllLiveClasses = async (req, res) => {
     const liveClasses = await LiveClass.find()
       .populate("courseId", "title")
       .populate("createdBy", "name email")
+      .populate("studentIds", "name email")
       .sort({ scheduledAt: 1 });
 
     res.json(liveClasses);
@@ -125,11 +215,10 @@ export const getAllLiveClasses = async (req, res) => {
 
 // =====================================================
 // GET STUDENT LIVE CLASSES
-// Only approved course enrollments
+// Only approved enrollments and assigned students
 // =====================================================
 export const getStudentLiveClasses = async (req, res) => {
   try {
-
     // Find student's approved enrollments
     const enrollments = await Enrollment.find({
       studentId: req.user._id,
@@ -140,9 +229,21 @@ export const getStudentLiveClasses = async (req, res) => {
       (enrollment) => enrollment.courseId
     );
 
-    // Get classes only from approved courses
+    // No approved courses
+    if (courseIds.length === 0) {
+      return res.json([]);
+    }
+
+    // Get classes from approved courses
+    // Empty studentIds means course-wide class
+    // Otherwise, the student must be specifically assigned
     const liveClasses = await LiveClass.find({
       courseId: { $in: courseIds },
+      $or: [
+        { studentIds: { $size: 0 } },
+        { studentIds: req.user._id },
+        { studentIds: { $exists: false } },
+      ],
     })
       .populate("courseId", "title")
       .populate("createdBy", "name")
@@ -151,6 +252,8 @@ export const getStudentLiveClasses = async (req, res) => {
     res.json(liveClasses);
 
   } catch (error) {
+    console.error("Get Student Live Classes Error:", error);
+
     res.status(500).json({
       message: error.message,
     });
@@ -186,6 +289,22 @@ export const updateLiveClass = async (req, res) => {
       });
     }
 
+    // Update selected students if provided
+    if (req.body.studentIds !== undefined) {
+      const studentValidation = await validateSelectedStudents(
+        req.body.studentIds,
+        liveClass.courseId
+      );
+
+      if (!studentValidation.valid) {
+        return res.status(400).json({
+          message: studentValidation.message,
+        });
+      }
+
+      liveClass.studentIds = studentValidation.studentIds;
+    }
+
     liveClass.title =
       req.body.title ?? liveClass.title;
 
@@ -209,6 +328,8 @@ export const updateLiveClass = async (req, res) => {
     });
 
   } catch (error) {
+    console.error("Update Live Class Error:", error);
+
     res.status(500).json({
       message: error.message,
     });
@@ -250,6 +371,66 @@ export const deleteLiveClass = async (req, res) => {
     });
 
   } catch (error) {
+    console.error("Delete Live Class Error:", error);
+
+    res.status(500).json({
+      message: error.message,
+    });
+  }
+};
+
+export const getEnrolledStudentsForCourse = async (req, res) => {
+  try {
+    const { courseId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(courseId)) {
+      return res.status(400).json({
+        message: "Invalid course ID.",
+      });
+    }
+
+    const course = await Course.findById(courseId);
+
+    if (!course) {
+      return res.status(404).json({
+        message: "Course not found.",
+      });
+    }
+
+    // Mentor can view students only in their own course
+    if (
+      req.user.role === "mentor" &&
+      course.mentor.toString() !== req.user._id.toString()
+    ) {
+      return res.status(403).json({
+        message: "You can only view students in your own courses.",
+      });
+    }
+
+    const enrollments = await Enrollment.find({
+      courseId,
+      status: "approved",
+    }).populate("studentId", "name email");
+
+    const students = enrollments
+      .filter((enrollment) => enrollment.studentId)
+      .map((enrollment) => enrollment.studentId);
+
+    // Remove duplicate students if any
+    const uniqueStudents = [
+      ...new Map(
+        students.map((student) => [
+          student._id.toString(),
+          student,
+        ])
+      ).values(),
+    ];
+
+    res.json(uniqueStudents);
+
+  } catch (error) {
+    console.error("Get Enrolled Students Error:", error);
+
     res.status(500).json({
       message: error.message,
     });

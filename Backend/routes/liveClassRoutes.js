@@ -7,6 +7,7 @@ import {
   getStudentLiveClasses,
   updateLiveClass,
   deleteLiveClass,
+  getEnrolledStudentsForCourse,
 } from "../controllers/liveClassController.js";
 
 import protect from "../middleware/authMiddleware.js";
@@ -37,7 +38,13 @@ router.get(
   authorizeRoles("mentor"),
   getMyLiveClasses
 );
-
+// Get approved enrolled students for a course
+router.get(
+  "/course/:courseId/students",
+  protect,
+  authorizeRoles("mentor", "admin"),
+  getEnrolledStudentsForCourse
+);
 
 // Update live class
 // PUT /api/live-classes/:id

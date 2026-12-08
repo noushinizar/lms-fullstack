@@ -1,3 +1,4 @@
+
 import mongoose from "mongoose";
 
 const liveClassSchema = new mongoose.Schema(
@@ -6,6 +7,18 @@ const liveClassSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Course",
       required: true,
+    },
+
+    // Students specifically assigned to this live class
+    // Empty array means the class is available to all enrolled students
+    studentIds: {
+      type: [
+        {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "User",
+        },
+      ],
+      default: [],
     },
 
     title: {
