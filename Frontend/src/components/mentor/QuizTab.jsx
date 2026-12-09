@@ -6,10 +6,12 @@ import {
   createQuiz,
   updateQuiz,
   deleteQuiz,
+  getQuizResults,
 } from "../../services/quizService";
 
 import QuizModal from "./QuizModal";
 import QuizForm from "./QuizForm";
+import QuizResultsModal from "./QuizResultsModal";
 
 import ConfirmDialog from "../common/ConfirmDialog";
 import LoadingSpinner from "../common/LoadingSpinner";
@@ -30,6 +32,11 @@ function QuizTab({ courseId }) {
   const [selectedQuiz, setSelectedQuiz] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
+  // Quiz Results States
+  const [resultsModalOpen, setResultsModalOpen] = useState(false);
+  const [resultsLoading, setResultsLoading] = useState(false);
+  const [resultsData, setResultsData] = useState(null);
+
   useEffect(() => {
     fetchQuizzes();
   }, [courseId]);
@@ -42,6 +49,24 @@ function QuizTab({ courseId }) {
       showError("Failed to load quizzes.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  // View Quiz Results
+  const handleViewResults = async (quiz) => {
+    setResultsModalOpen(true);
+    setResultsLoading(true);
+    setResultsData(null);
+
+    try {
+      const data = await getQuizResults(quiz._id);
+      setResultsData(data);
+    } catch (error) {
+      showError(
+        error.response?.data?.message || "Failed to load quiz results.",
+      );
+    } finally {
+      setResultsLoading(false);
     }
   };
 
@@ -63,9 +88,7 @@ function QuizTab({ courseId }) {
 
       fetchQuizzes();
     } catch (error) {
-      showError(
-        error.response?.data?.message || "Failed to create quiz."
-      );
+      showError(error.response?.data?.message || "Failed to create quiz.");
     } finally {
       setSaving(false);
     }
@@ -84,9 +107,7 @@ function QuizTab({ courseId }) {
 
       fetchQuizzes();
     } catch (error) {
-      showError(
-        error.response?.data?.message || "Failed to update quiz."
-      );
+      showError(error.response?.data?.message || "Failed to update quiz.");
     } finally {
       setSaving(false);
     }
@@ -105,9 +126,7 @@ function QuizTab({ courseId }) {
 
       fetchQuizzes();
     } catch (error) {
-      showError(
-        error.response?.data?.message || "Failed to delete quiz."
-      );
+      showError(error.response?.data?.message || "Failed to delete quiz.");
     } finally {
       setDeleting(false);
     }
@@ -145,24 +164,56 @@ function QuizTab({ courseId }) {
         quizzes.map((quiz) => (
           <div
             key={quiz._id}
-            className=" rounded-xl p-5 mb-4 shadow-sm flex justify-between items-center bg-amber-200"
+            className="rounded-xl p-5 mb-4 shadow-sm flex flex-col md:flex-row md:justify-between md:items-center gap-4 bg-amber-200"
           >
+            {/* Quiz Information */}
             <div>
-              <h3 className="text-xl font-semibold">
-                {quiz.title}
-              </h3>
+              <h3 className="text-xl font-semibold">{quiz.title}</h3>
 
-              <p className="text-gray-600">
-                {quiz.description}
-              </p>
+              <p className="text-gray-600">{quiz.description}</p>
 
               <p className="text-sm text-gray-500 mt-2">
                 Duration: {quiz.duration} Minutes
               </p>
+              <div className="flex gap-2">
+              <button
+                onClick={() => handleViewResults(quiz)}
+                className="mt-2 bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition"
+              >
+                View Quiz Results
+              </button>
+              <button
+                onClick={() => {
+                  setEditingQuiz(quiz);
+                  setModalOpen(true);
+                }}
+                className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg mt-2"
+              >
+                Edit
+              </button>
+
+              <button
+                onClick={() => {
+                  setSelectedQuiz(quiz);
+                  setDeleteDialogOpen(true);
+                }}
+                className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg mt-2"
+              >
+                Delete
+              </button>
+
+              <Link
+                to={`/mentor/quizzes/${quiz._id}`}
+                className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg mt-2"
+              >
+                Questions
+              </Link>
+              </div>
             </div>
 
-            <div className="flex gap-2">
-              <button
+            {/* Quiz Actions */}
+            <div className="flex flex-wrap gap-2">
+              {/* <button
                 onClick={() => {
                   setEditingQuiz(quiz);
                   setModalOpen(true);
@@ -177,7 +228,7 @@ function QuizTab({ courseId }) {
                   setSelectedQuiz(quiz);
                   setDeleteDialogOpen(true);
                 }}
-                className="bg-red-600 text-white px-4 py-2 rounded-lg"
+                className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg"
               >
                 Delete
               </button>
@@ -187,13 +238,13 @@ function QuizTab({ courseId }) {
                 className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg"
               >
                 Questions
-              </Link>
+              </Link> */}
             </div>
           </div>
         ))
       )}
 
-      {/* Quiz Modal */}
+      {/* Quiz Create / Edit Modal */}
       <QuizModal
         isOpen={modalOpen}
         onClose={() => {
@@ -205,13 +256,20 @@ function QuizTab({ courseId }) {
         <QuizForm
           initialData={editingQuiz}
           loading={saving}
-          onSubmit={
-            editingQuiz
-              ? handleEditQuiz
-              : handleCreateQuiz
-          }
+          onSubmit={editingQuiz ? handleEditQuiz : handleCreateQuiz}
         />
       </QuizModal>
+
+      {/* Quiz Results Modal */}
+      <QuizResultsModal
+        isOpen={resultsModalOpen}
+        onClose={() => {
+          setResultsModalOpen(false);
+          setResultsData(null);
+        }}
+        loading={resultsLoading}
+        data={resultsData}
+      />
 
       {/* Delete Dialog */}
       <ConfirmDialog
@@ -228,4 +286,5 @@ function QuizTab({ courseId }) {
     </div>
   );
 }
+
 export default QuizTab;

@@ -12,6 +12,7 @@ import {
   deleteQuiz,
   submitQuiz,
   hasAttemptedQuiz,
+  getQuizResults,
 } from "../controllers/quizController.js";
 
 const router = express.Router();
@@ -19,6 +20,13 @@ const router = express.Router();
 router.post("/", protect, authorizeRoles("admin", "mentor"), createQuiz);
 
 router.get("/course/:courseId", protect, checkEnrollment, getQuizzes);
+
+router.get(
+  "/:quizId/results",
+  protect,
+  authorizeRoles("admin", "mentor"),
+  getQuizResults
+);
 
 router.get("/:quizId", protect, getQuizById);
 

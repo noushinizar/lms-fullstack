@@ -3,7 +3,10 @@ import Course from "../models/Course.js";
 import Lesson from "../models/Lesson.js";
 import Progress from "../models/Progress.js";
 import mongoose from "mongoose";
-
+import Quiz from "../models/Quiz.js";
+import Assignment from "../models/Assignment.js";
+import AssignmentSubmission from "../models/AssignmentSubmission.js";
+import QuizResult from "../models/QuizResult.js";
 // =====================================================
 // Student - Request Enrollment
 // @route POST /api/enrollment
@@ -188,6 +191,7 @@ export const getMyEnrollmentRequests = async (req, res) => {
 // @route GET /api/enrollment/course/:courseId/students
 // =====================================================
 
+
 export const getCourseStudents = async (req, res) => {
   try {
     const { courseId } = req.params;
@@ -222,7 +226,7 @@ export const getCourseStudents = async (req, res) => {
       });
     }
 
-    // Only approved students
+    // Get only approved students
     const enrollments = await Enrollment.find({
       courseId,
       status: "approved",
@@ -230,33 +234,140 @@ export const getCourseStudents = async (req, res) => {
       .populate("studentId", "name email phone")
       .sort({ createdAt: -1 });
 
-    const totalLessons = await Lesson.countDocuments({
-      courseId,
-    });
-
-    const students = await Promise.all(
-      enrollments.map(async (enrollment) => {
-        const progress = await Progress.findOne({
-          studentId: enrollment.studentId._id,
-          courseId,
-        });
-
-        const completedLessons = progress?.completedLessons?.length || 0;
-
-        const percentage =
-          totalLessons > 0
-            ? Math.round((completedLessons / totalLessons) * 100)
-            : 0;
-
-        return {
-          student: enrollment.studentId,
-          status: enrollment.status,
-          requestedAt: enrollment.requestedAt,
-          approvedAt: enrollment.approvedAt,
-          progress: percentage,
-        };
-      }),
+    const validEnrollments = enrollments.filter(
+      (enrollment) => enrollment.studentId
     );
+
+    const studentIds = validEnrollments.map(
+      (enrollment) => enrollment.studentId._id
+    );
+
+    // Get all course activities
+    const [
+      lessons,
+      quizzes,
+      assignments,
+    ] = await Promise.all([
+      Lesson.find({ courseId }).select("_id"),
+
+      Quiz.find({
+        courseId,
+        isPublished: true,
+      }).select("_id"),
+
+      Assignment.find({ courseId }).select("_id"),
+    ]);
+
+    const lessonIds = lessons.map((lesson) => lesson._id.toString());
+    const quizIds = quizzes.map((quiz) => quiz._id);
+    const assignmentIds = assignments.map(
+      (assignment) => assignment._id
+    );
+
+    // Get student progress, quiz attempts and assignment submissions
+    const [
+      progressRecords,
+      quizResults,
+      assignmentSubmissions,
+    ] = await Promise.all([
+      Progress.find({
+        courseId,
+        studentId: { $in: studentIds },
+      }).select("studentId completedLessons"),
+
+      QuizResult.find({
+        studentId: { $in: studentIds },
+        quizId: { $in: quizIds },
+      }).select("studentId quizId"),
+
+      AssignmentSubmission.find({
+        studentId: { $in: studentIds },
+        assignmentId: { $in: assignmentIds },
+      }).select("studentId assignmentId"),
+    ]);
+
+    // Calculate progress for each student
+    const students = validEnrollments.map((enrollment) => {
+      const student = enrollment.studentId;
+      const studentId = student._id.toString();
+
+      // Video lesson completion
+      const studentProgress = progressRecords.find(
+        (record) => record.studentId.toString() === studentId
+      );
+
+      const completedLessonSet = new Set(
+        (studentProgress?.completedLessons || [])
+          .map((id) => id.toString())
+          .filter((id) => lessonIds.includes(id))
+      );
+
+      const completedLessons = completedLessonSet.size;
+
+      // Quiz completion (unique quizzes attempted)
+      const completedQuizSet = new Set(
+        quizResults
+          .filter(
+            (result) => result.studentId.toString() === studentId
+          )
+          .map((result) => result.quizId.toString())
+      );
+
+      const completedQuizzes = completedQuizSet.size;
+
+      // Assignment completion (unique assignments submitted)
+      const completedAssignmentSet = new Set(
+        assignmentSubmissions
+          .filter(
+            (submission) =>
+              submission.studentId.toString() === studentId
+          )
+          .map((submission) => submission.assignmentId.toString())
+      );
+
+      const completedAssignments = completedAssignmentSet.size;
+
+      // Overall progress
+      const totalActivities =
+        lessons.length + quizzes.length + assignments.length;
+
+      const completedActivities =
+        completedLessons +
+        completedQuizzes +
+        completedAssignments;
+
+      const percentage =
+        totalActivities > 0
+          ? Math.round(
+              (completedActivities / totalActivities) * 100
+            )
+          : 0;
+
+      return {
+        student,
+        status: enrollment.status,
+        requestedAt: enrollment.requestedAt,
+        approvedAt: enrollment.approvedAt,
+
+        // Overall progress
+        progress: percentage,
+
+        // Progress breakdown
+        progressDetails: {
+          completedLessons,
+          totalLessons: lessons.length,
+
+          completedQuizzes,
+          totalQuizzes: quizzes.length,
+
+          completedAssignments,
+          totalAssignments: assignments.length,
+
+          completedActivities,
+          totalActivities,
+        },
+      };
+    });
 
     return res.status(200).json(students);
   } catch (error) {
